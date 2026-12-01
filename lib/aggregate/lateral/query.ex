@@ -33,11 +33,11 @@ defmodule AshSql.Aggregate.Lateral.Query do
 
       {:ok, query} ->
         query =
-          if query.distinct || query.limit do
+          if query.distinct || query.limit || query.offset do
             query =
               query
               |> Ecto.Query.exclude(:select)
-              |> Ecto.Query.exclude(:order_by)
+              |> maybe_exclude_subquery_order()
               |> Map.put(:windows, [])
 
             root_binding = query.__ash_bindings__.root_binding
@@ -203,11 +203,10 @@ defmodule AshSql.Aggregate.Lateral.Query do
           end
 
         filtered =
-          if filtered.limit do
+          if filtered.limit || filtered.offset do
             filtered =
               filtered
               |> Ecto.Query.exclude(:select)
-              |> Ecto.Query.exclude(:order_by)
               |> Map.put(:windows, [])
 
             from(row in subquery(filtered), as: ^query.__ash_bindings__.root_binding, select: %{})
@@ -263,4 +262,10 @@ defmodule AshSql.Aggregate.Lateral.Query do
 
   defp query_context(%{__ash_bindings__: %{context: context}}), do: context
   defp query_context(_query), do: %{}
+
+  # The sort decides which rows a limit or offset keeps, so it has to stay in the subquery.
+  defp maybe_exclude_subquery_order(%{limit: nil, offset: nil} = query),
+    do: Ecto.Query.exclude(query, :order_by)
+
+  defp maybe_exclude_subquery_order(query), do: query
 end
