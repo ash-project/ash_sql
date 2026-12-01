@@ -209,11 +209,9 @@ defmodule AshSql.AggregateTest do
     assert AshSql.Aggregate.can_group?(Post, aggregate, %Ecto.Query{})
   end
 
-  describe "aggregate queries" do
-    setup do
-      %{repo_opts: [telemetry_event: [:custom, :query], log: false]}
-    end
+  @repo_opts [telemetry_event: [:custom, :query], telemetry_options: [tag: :test], log: false]
 
+  describe "aggregate queries" do
     # Lateral runs groupable aggregates together in one statement and a lone or ungroupable one
     # on its own; grouped runs one statement per aggregate.
     for {strategy, implementation, kinds, calls} <- [
@@ -221,8 +219,7 @@ defmodule AshSql.AggregateTest do
           {:lateral, SqlImplementation, [:count], 1},
           {:grouped, GroupedImplementation, [:count, :exists, :first], 3}
         ] do
-      test "#{strategy} #{inspect(kinds)} aggregates pass the query's repo options to the repo",
-           context do
+      test "#{strategy} #{inspect(kinds)} aggregates pass the query's repo options to the repo" do
         aggregates =
           unquote(kinds)
           |> Enum.with_index()
@@ -235,7 +232,7 @@ defmodule AshSql.AggregateTest do
         query =
           Ecto.Query.from(row in "records", as: ^0)
           |> AshSql.Bindings.default_bindings(Member, unquote(implementation), %{
-            data_layer: %{repo_opts: context.repo_opts}
+            data_layer: %{repo_opts: @repo_opts}
           })
 
         assert {:ok, _} =
@@ -246,12 +243,44 @@ defmodule AshSql.AggregateTest do
                    unquote(implementation)
                  )
 
-        received =
-          for {:repo_opts, opts} <- flush(),
-              do: opts |> Keyword.take([:telemetry_event, :log]) |> Enum.sort()
+        for _ <- 1..unquote(calls) do
+          assert_received {:repo_opts, opts}
+          assert Keyword.take(opts, Keyword.keys(@repo_opts)) == @repo_opts
+        end
 
-        assert received == List.duplicate(Enum.sort(context.repo_opts), unquote(calls))
+        refute_received {:repo_opts, _}
       end
+    end
+
+    test "add_single_aggs/5 keeps the repo options when it rebuilds a distinct query" do
+      {:ok, aggregate} = Ash.Query.Aggregate.new(Member, :count, :count)
+
+      query =
+        Ecto.Query.from(row in {"records", Member}, as: ^0, distinct: true)
+        |> AshSql.Bindings.default_bindings(Member, SqlImplementation, %{
+          data_layer: %{repo_opts: @repo_opts}
+        })
+
+      AshSql.AggregateQuery.add_single_aggs(nil, Member, query, [aggregate], SqlImplementation)
+
+      assert_received {:repo_opts, opts}
+      assert Keyword.take(opts, Keyword.keys(@repo_opts)) == @repo_opts
+    end
+
+    test "add_single_aggs/5 still accepts a query without bindings" do
+      {:ok, aggregate} = Ash.Query.Aggregate.new(Member, :exists, :exists)
+      query = Ecto.Query.from(row in "records")
+
+      assert %{exists: true} =
+               AshSql.AggregateQuery.add_single_aggs(
+                 nil,
+                 Member,
+                 query,
+                 [aggregate],
+                 SqlImplementation
+               )
+
+      assert_received {:repo_opts, []}
     end
   end
 
@@ -688,13 +717,5 @@ defmodule AshSql.AggregateTest do
   defp normalize(aggregates, query \\ nil, root_data \\ nil) do
     query = query || AshSql.Bindings.default_bindings(%Ecto.Query{}, Post, __MODULE__)
     AshSql.Aggregate.Common.normalize(query, aggregates, Post, root_data)
-  end
-
-  defp flush do
-    receive do
-      message -> [message | flush()]
-    after
-      0 -> []
-    end
   end
 end

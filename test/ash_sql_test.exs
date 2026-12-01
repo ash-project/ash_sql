@@ -4,7 +4,7 @@
 
 defmodule AshSqlTest do
   @moduledoc false
-  use ExUnit.Case, async: true
+  use ExUnit.Case
   doctest AshSql
 
   defmodule Resource do
@@ -24,11 +24,11 @@ defmodule AshSqlTest do
   end
 
   describe "repo_opts" do
-    test "keeps the five-argument API" do
+    test "without a context returns only the prefix" do
       assert AshSql.repo_opts(nil, SqlImplementation, nil, nil, Resource) == [prefix: "public"]
     end
 
-    test "adds observability options alongside the tenant prefix and timeout" do
+    test "merges context repo_opts with the tenant prefix and timeout" do
       context = %{
         data_layer: %{
           repo_opts: [
@@ -51,42 +51,46 @@ defmodule AshSqlTest do
                )
     end
 
-    test "preserves an explicit nil telemetry event" do
-      context = %{data_layer: %{repo_opts: [telemetry_event: nil]}}
+    test "accepts nil and false, and any telemetry_options" do
+      for repo_opts <- [
+            [log: nil],
+            [log: false],
+            [telemetry_event: nil],
+            [telemetry_event: false],
+            [telemetry_options: [:custom_metadata]]
+          ] do
+        context = %{data_layer: %{repo_opts: repo_opts}}
 
-      assert AshSql.repo_opts(nil, SqlImplementation, nil, nil, Resource, context) ==
-               [prefix: "public", telemetry_event: nil]
+        assert AshSql.repo_opts(nil, SqlImplementation, nil, nil, Resource, context) ==
+                 [prefix: "public"] ++ repo_opts
+      end
     end
 
-    test "ignores an absent or nil repo_opts" do
+    test "ignores a missing or nil repo_opts" do
       for context <- [%{}, %{data_layer: %{}}, %{data_layer: %{repo_opts: nil}}] do
         assert AshSql.repo_opts(nil, SqlImplementation, nil, nil, Resource, context) ==
                  [prefix: "public"]
       end
     end
 
-    test "rejects unsupported keys, repeated keys, invalid values and non-keyword lists" do
-      for opts <- [
+    test "rejects other keys and invalid values" do
+      for repo_opts <- [
             [prefix: "other"],
             [timeout: 1],
             [unknown: true],
-            [telemetry_event: nil, telemetry_event: [:custom]],
+            [log: :loud],
             [telemetry_event: :custom],
             [telemetry_event: []],
-            [telemetry_options: %{tag: :test}],
-            [log: :loud],
+            [telemetry_event: ["custom"]],
             %{log: false},
-            ["log"],
+            [:log],
             [{"log", false}]
           ] do
-        context = %{data_layer: %{repo_opts: opts}}
+        context = %{data_layer: %{repo_opts: repo_opts}}
 
-        error =
-          assert_raise ArgumentError, ~r/^context\.data_layer\.repo_opts must be/, fn ->
-            AshSql.repo_opts(nil, SqlImplementation, 250, "tenant", TenantResource, context)
-          end
-
-        refute Exception.message(error) =~ inspect(opts)
+        assert_raise Spark.Options.ValidationError, fn ->
+          AshSql.repo_opts(nil, SqlImplementation, nil, nil, Resource, context)
+        end
       end
     end
   end

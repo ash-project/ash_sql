@@ -104,12 +104,7 @@ defmodule AshSql.Aggregate.Lateral.Query do
 
                 repo.one(
                   group_query,
-                  repo_opts(
-                    repo,
-                    implementation,
-                    resource,
-                    original_query.__ash_bindings__.context
-                  )
+                  repo_opts(repo, implementation, resource, query_context(query))
                 )
             end
 
@@ -119,7 +114,7 @@ defmodule AshSql.Aggregate.Lateral.Query do
   end
 
   def add_single_aggs(result, resource, query, cant_group, implementation) do
-    context = query.__ash_bindings__.context
+    context = query_context(query)
 
     Enum.reduce(cant_group, result, fn
       %{kind: :exists} = agg, result ->
@@ -265,4 +260,7 @@ defmodule AshSql.Aggregate.Lateral.Query do
   defp repo_opts(repo, implementation, resource, context) do
     AshSql.repo_opts(repo, implementation, nil, nil, resource, context)
   end
+
+  defp query_context(%{__ash_bindings__: %{context: context}}), do: context
+  defp query_context(_query), do: %{}
 end
