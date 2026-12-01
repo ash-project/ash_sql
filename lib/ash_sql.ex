@@ -53,16 +53,24 @@ defmodule AshSql do
 
       opts ->
         with true <- Keyword.keyword?(opts),
-             {:ok, opts} <- Keyword.validate(opts, @repo_option_keys) do
+             {:ok, opts} <- Keyword.validate(opts, @repo_option_keys),
+             true <- Enum.all?(opts, &valid_repo_option?/1) do
           opts
         else
           _ ->
             raise ArgumentError,
-                  "context.data_layer.repo_opts must be a keyword list using each of " <>
-                    "#{inspect(@repo_option_keys)} at most once, got: #{inspect(opts)}"
+                  "context.data_layer.repo_opts must be a keyword list that sets each of " <>
+                    "#{inspect(@repo_option_keys)} at most once, to a value Ecto accepts"
         end
     end
   end
+
+  defp valid_repo_option?({:log, level}), do: is_boolean(level) or level in Logger.levels()
+
+  defp valid_repo_option?({:telemetry_event, event}),
+    do: is_nil(event) or (is_list(event) and event != [] and Enum.all?(event, &is_atom/1))
+
+  defp valid_repo_option?({:telemetry_options, options}), do: Keyword.keyword?(options)
 
   defp add_timeout(opts, timeout) when not is_nil(timeout) do
     Keyword.put(opts, :timeout, timeout)

@@ -211,22 +211,27 @@ defmodule AshSql.AggregateTest do
 
   describe "aggregate queries" do
     setup do
-      aggregates =
-        for {name, kind} <- [count_a: :count, count_b: :count, any: :exists] do
-          {:ok, aggregate} = Ash.Query.Aggregate.new(Member, name, kind)
-          aggregate
-        end
-
-      %{aggregates: aggregates, repo_opts: [telemetry_event: [:custom, :query], log: false]}
+      %{repo_opts: [telemetry_event: [:custom, :query], log: false]}
     end
 
-    # Lateral runs the two counts as one grouped statement and the exists check on its own;
-    # grouped runs one statement per aggregate.
-    for {strategy, implementation, calls} <- [
-          {:lateral, SqlImplementation, 2},
-          {:grouped, GroupedImplementation, 3}
+    # Lateral runs groupable aggregates together in one statement and a lone or ungroupable one
+    # on its own; grouped runs one statement per aggregate.
+    for {strategy, implementation, kinds, calls} <- [
+          {:lateral, SqlImplementation, [:count, :count, :exists], 2},
+          {:lateral, SqlImplementation, [:count], 1},
+          {:grouped, GroupedImplementation, [:count, :exists, :first], 3}
         ] do
-      test "#{strategy} aggregates pass the query's repo options to the repo", context do
+      test "#{strategy} #{inspect(kinds)} aggregates pass the query's repo options to the repo",
+           context do
+        aggregates =
+          unquote(kinds)
+          |> Enum.with_index()
+          |> Enum.map(fn {kind, index} ->
+            opts = if kind == :first, do: [field: :name], else: []
+            {:ok, aggregate} = Ash.Query.Aggregate.new(Member, :"agg_#{index}", kind, opts)
+            aggregate
+          end)
+
         query =
           Ecto.Query.from(row in "records", as: ^0)
           |> AshSql.Bindings.default_bindings(Member, unquote(implementation), %{
@@ -236,7 +241,7 @@ defmodule AshSql.AggregateTest do
         assert {:ok, _} =
                  AshSql.AggregateQuery.run_aggregate_query(
                    query,
-                   context.aggregates,
+                   aggregates,
                    Member,
                    unquote(implementation)
                  )

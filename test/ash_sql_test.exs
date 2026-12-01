@@ -34,7 +34,7 @@ defmodule AshSqlTest do
           repo_opts: [
             telemetry_event: [:custom, :query],
             telemetry_options: [tag: :test],
-            log: false
+            log: :info
           ]
         }
       }
@@ -47,7 +47,7 @@ defmodule AshSqlTest do
                  prefix: "tenant",
                  telemetry_event: [:custom, :query],
                  telemetry_options: [tag: :test],
-                 log: false
+                 log: :info
                )
     end
 
@@ -65,21 +65,28 @@ defmodule AshSqlTest do
       end
     end
 
-    test "rejects unsupported keys, duplicate keys and values that are not keyword lists" do
+    test "rejects unsupported keys, repeated keys, invalid values and non-keyword lists" do
       for opts <- [
             [prefix: "other"],
             [timeout: 1],
             [unknown: true],
             [telemetry_event: nil, telemetry_event: [:custom]],
+            [telemetry_event: :custom],
+            [telemetry_event: []],
+            [telemetry_options: %{tag: :test}],
+            [log: :loud],
             %{log: false},
             ["log"],
             [{"log", false}]
           ] do
         context = %{data_layer: %{repo_opts: opts}}
 
-        assert_raise ArgumentError, ~r/^context\.data_layer\.repo_opts must be/, fn ->
-          AshSql.repo_opts(nil, SqlImplementation, 250, "tenant", TenantResource, context)
-        end
+        error =
+          assert_raise ArgumentError, ~r/^context\.data_layer\.repo_opts must be/, fn ->
+            AshSql.repo_opts(nil, SqlImplementation, 250, "tenant", TenantResource, context)
+          end
+
+        refute Exception.message(error) =~ inspect(opts)
       end
     end
   end
