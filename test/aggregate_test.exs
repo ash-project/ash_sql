@@ -247,9 +247,10 @@ defmodule AshSql.AggregateTest do
                  )
 
         received =
-          for {:repo_opts, opts} <- flush(), do: Keyword.take(opts, [:telemetry_event, :log])
+          for {:repo_opts, opts} <- flush(),
+              do: opts |> Keyword.take([:telemetry_event, :log]) |> Enum.sort()
 
-        assert received == List.duplicate(context.repo_opts, unquote(calls))
+        assert received == List.duplicate(Enum.sort(context.repo_opts), unquote(calls))
       end
     end
   end
