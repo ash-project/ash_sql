@@ -20,8 +20,30 @@ defmodule AshSql.AggregateTest do
     def list_aggregate(_), do: "array_agg"
   end
 
+  defmodule GroupedImplementation do
+    use AshSql.Implementation
+    def table(_), do: "records"
+    def schema(_), do: nil
+    def repo(_, _), do: AshSql.AggregateTest.SqlRepo
+    def parameterized_type(_, _), do: nil
+    def determine_types(_, values), do: {Enum.map(values, fn _ -> nil end), nil}
+    def manual_relationship_function, do: :ash_sql_test_join
+    def manual_relationship_subquery_function, do: :ash_sql_test_subquery
+    def aggregate_strategy(_), do: :grouped
+  end
+
   defmodule SqlRepo do
     def config, do: []
+
+    def one(_query, opts) do
+      send(self(), {:repo_opts, opts})
+      %{}
+    end
+
+    def exists?(_query, opts) do
+      send(self(), {:repo_opts, opts})
+      true
+    end
   end
 
   # Build real SQL joins without requiring a database or a downstream data layer.
@@ -185,6 +207,46 @@ defmodule AshSql.AggregateTest do
     {:ok, aggregate} = Ash.Query.Aggregate.new(Post, :matching_posts, :count, query: query)
 
     assert AshSql.Aggregate.can_group?(Post, aggregate, %Ecto.Query{})
+  end
+
+  describe "aggregate queries" do
+    setup do
+      aggregates =
+        for {name, kind} <- [count_a: :count, count_b: :count, any: :exists] do
+          {:ok, aggregate} = Ash.Query.Aggregate.new(Member, name, kind)
+          aggregate
+        end
+
+      %{aggregates: aggregates, repo_opts: [telemetry_event: [:custom, :query], log: false]}
+    end
+
+    # Lateral runs the two counts as one grouped statement and the exists check on its own;
+    # grouped runs one statement per aggregate.
+    for {strategy, implementation, calls} <- [
+          {:lateral, SqlImplementation, 2},
+          {:grouped, GroupedImplementation, 3}
+        ] do
+      test "#{strategy} aggregates pass the query's repo options to the repo", context do
+        query =
+          Ecto.Query.from(row in "records", as: ^0)
+          |> AshSql.Bindings.default_bindings(Member, unquote(implementation), %{
+            data_layer: %{repo_opts: context.repo_opts}
+          })
+
+        assert {:ok, _} =
+                 AshSql.AggregateQuery.run_aggregate_query(
+                   query,
+                   context.aggregates,
+                   Member,
+                   unquote(implementation)
+                 )
+
+        received =
+          for {:repo_opts, opts} <- flush(), do: Keyword.take(opts, [:telemetry_event, :log])
+
+        assert received == List.duplicate(context.repo_opts, unquote(calls))
+      end
+    end
   end
 
   describe "resource_aggregate_to_aggregate/3" do
@@ -620,5 +682,13 @@ defmodule AshSql.AggregateTest do
   defp normalize(aggregates, query \\ nil, root_data \\ nil) do
     query = query || AshSql.Bindings.default_bindings(%Ecto.Query{}, Post, __MODULE__)
     AshSql.Aggregate.Common.normalize(query, aggregates, Post, root_data)
+  end
+
+  defp flush do
+    receive do
+      message -> [message | flush()]
+    after
+      0 -> []
+    end
   end
 end
