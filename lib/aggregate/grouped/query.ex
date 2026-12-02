@@ -43,7 +43,7 @@ defmodule AshSql.Aggregate.Grouped.Query do
     with {:ok, query} <- filtered_query(original_query, aggregate, resource) do
       query = aggregate_base_query(query)
       repo = AshSql.dynamic_repo(resource, implementation, query)
-      {:ok, repo.exists?(query, AshSql.repo_opts(repo, implementation, nil, nil, resource))}
+      {:ok, repo.exists?(query, repo_opts(repo, implementation, resource, original_query))}
     end
   end
 
@@ -62,7 +62,7 @@ defmodule AshSql.Aggregate.Grouped.Query do
 
       repo = AshSql.dynamic_repo(resource, implementation, query)
 
-      value = repo.one(query, AshSql.repo_opts(repo, implementation, nil, nil, resource))
+      value = repo.one(query, repo_opts(repo, implementation, resource, original_query))
 
       {:ok, maybe_default_value(value, aggregate)}
     end
@@ -78,11 +78,15 @@ defmodule AshSql.Aggregate.Grouped.Query do
 
       result =
         query
-        |> repo.one(AshSql.repo_opts(repo, implementation, nil, nil, resource))
+        |> repo.one(repo_opts(repo, implementation, resource, original_query))
         |> Map.get(aggregate.name)
 
       {:ok, result}
     end
+  end
+
+  defp repo_opts(repo, implementation, resource, query) do
+    AshSql.repo_opts(repo, implementation, nil, nil, resource, query.__ash_bindings__.context)
   end
 
   defp filtered_query(original_query, aggregate, resource) do

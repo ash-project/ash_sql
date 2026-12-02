@@ -20,8 +20,30 @@ defmodule AshSql.AggregateTest do
     def list_aggregate(_), do: "array_agg"
   end
 
+  defmodule GroupedImplementation do
+    use AshSql.Implementation
+    def table(_), do: "records"
+    def schema(_), do: nil
+    def repo(_, _), do: AshSql.AggregateTest.SqlRepo
+    def parameterized_type(_, _), do: nil
+    def determine_types(_, values), do: {Enum.map(values, fn _ -> nil end), nil}
+    def manual_relationship_function, do: :ash_sql_test_join
+    def manual_relationship_subquery_function, do: :ash_sql_test_subquery
+    def aggregate_strategy(_), do: :grouped
+  end
+
   defmodule SqlRepo do
     def config, do: []
+
+    def one(_query, opts) do
+      send(self(), {:repo_opts, opts})
+      %{}
+    end
+
+    def exists?(_query, opts) do
+      send(self(), {:repo_opts, opts})
+      true
+    end
   end
 
   # Build real SQL joins without requiring a database or a downstream data layer.
@@ -185,6 +207,81 @@ defmodule AshSql.AggregateTest do
     {:ok, aggregate} = Ash.Query.Aggregate.new(Post, :matching_posts, :count, query: query)
 
     assert AshSql.Aggregate.can_group?(Post, aggregate, %Ecto.Query{})
+  end
+
+  @repo_opts [telemetry_event: [:custom, :query], telemetry_options: [tag: :test], log: false]
+
+  describe "aggregate queries" do
+    # Lateral runs groupable aggregates together in one statement and a lone or ungroupable one
+    # on its own; grouped runs one statement per aggregate.
+    for {strategy, implementation, kinds, calls} <- [
+          {:lateral, SqlImplementation, [:count, :count, :exists], 2},
+          {:lateral, SqlImplementation, [:count], 1},
+          {:grouped, GroupedImplementation, [:count, :exists, :first], 3}
+        ] do
+      test "#{strategy} #{inspect(kinds)} aggregates pass the query's repo options to the repo" do
+        aggregates =
+          unquote(kinds)
+          |> Enum.with_index()
+          |> Enum.map(fn {kind, index} ->
+            opts = if kind == :first, do: [field: :name], else: []
+            {:ok, aggregate} = Ash.Query.Aggregate.new(Member, :"agg_#{index}", kind, opts)
+            aggregate
+          end)
+
+        query =
+          Ecto.Query.from(row in "records", as: ^0)
+          |> AshSql.Bindings.default_bindings(Member, unquote(implementation), %{
+            data_layer: %{repo_opts: @repo_opts}
+          })
+
+        assert {:ok, _} =
+                 AshSql.AggregateQuery.run_aggregate_query(
+                   query,
+                   aggregates,
+                   Member,
+                   unquote(implementation)
+                 )
+
+        for _ <- 1..unquote(calls) do
+          assert_received {:repo_opts, opts}
+          assert Keyword.take(opts, Keyword.keys(@repo_opts)) == @repo_opts
+        end
+
+        refute_received {:repo_opts, _}
+      end
+    end
+
+    test "add_single_aggs/5 keeps the repo options when it rebuilds a distinct query" do
+      {:ok, aggregate} = Ash.Query.Aggregate.new(Member, :count, :count)
+
+      query =
+        Ecto.Query.from(row in {"records", Member}, as: ^0, distinct: true)
+        |> AshSql.Bindings.default_bindings(Member, SqlImplementation, %{
+          data_layer: %{repo_opts: @repo_opts}
+        })
+
+      AshSql.AggregateQuery.add_single_aggs(nil, Member, query, [aggregate], SqlImplementation)
+
+      assert_received {:repo_opts, opts}
+      assert Keyword.take(opts, Keyword.keys(@repo_opts)) == @repo_opts
+    end
+
+    test "add_single_aggs/5 still accepts a query without bindings" do
+      {:ok, aggregate} = Ash.Query.Aggregate.new(Member, :exists, :exists)
+      query = Ecto.Query.from(row in "records")
+
+      assert %{exists: true} =
+               AshSql.AggregateQuery.add_single_aggs(
+                 nil,
+                 Member,
+                 query,
+                 [aggregate],
+                 SqlImplementation
+               )
+
+      assert_received {:repo_opts, []}
+    end
   end
 
   describe "resource_aggregate_to_aggregate/3" do
