@@ -11,6 +11,21 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.9.0](https://github.com/ash-project/ash_sql/compare/v0.8.9...v0.9.0) (2026-12-03)
+
+
+
+
+### Features:
+
+* accept per-query repo options in data layer context (#290) by palermo-git
+
+### Bug Fixes:
+
+* apply query offset and sort to query-level aggregates by [@zachdaniel](https://github.com/zachdaniel)
+
+* select optimized `first` aggregates through their load (#288) by James Harton
+
 ## [v0.8.9](https://github.com/ash-project/ash_sql/compare/v0.8.8...v0.8.9) (2026-11-16)
 
 
