@@ -371,13 +371,13 @@ defmodule AshSql.Expr do
 
   defp default_dynamic_expr(
          query,
-         %StartOfDay{arguments: [value, time_zone], embedded?: pred_embedded?},
+         %StartOfDay{arguments: [value, time_zone], embedded?: pred_embedded?} = start_of_day,
          bindings,
          embedded?,
          acc,
          type
        ) do
-    {value, acc} =
+    {sql_value, acc} =
       dynamic_expr(
         query,
         value,
@@ -387,28 +387,54 @@ defmodule AshSql.Expr do
         acc
       )
 
-    case value do
-      %DateTime{} = value ->
-        new_datetime =
-          value
-          |> DateTime.to_date()
-          |> DateTime.new!(Time.new!(0, 0, 0), time_zone)
+    with %struct{} when struct in [DateTime, Date] <- sql_value,
+         true <- is_binary(time_zone),
+         {:known, start} <-
+           StartOfDay.evaluate(%{start_of_day | arguments: [sql_value, time_zone]}) do
+      dynamic_expr(query, start, bindings, pred_embedded? || embedded?, type, acc)
+    else
+      _ ->
+        {time_zone, acc} =
+          dynamic_expr(
+            query,
+            time_zone,
+            set_location(bindings, :sub_expr),
+            pred_embedded? || embedded?,
+            :string,
+            acc
+          )
 
-        dynamic_expr(query, new_datetime, bindings, pred_embedded? || embedded?, type, acc)
+        case start_of_day_sql_type(value, sql_value) do
+          :date ->
+            {Ecto.Query.dynamic(
+               fragment(
+                 "timezone('UTC', timezone(?, ?::date::timestamp))",
+                 ^time_zone,
+                 ^sql_value
+               )
+             ), acc}
 
-      %Date{} = value ->
-        new_datetime = DateTime.new!(value, Time.new!(0, 0, 0), time_zone)
-        dynamic_expr(query, new_datetime, bindings, pred_embedded? || embedded?, type, acc)
+          # `timestamp` values hold UTC, so they are made `timestamptz` first.
+          :timestamp ->
+            {Ecto.Query.dynamic(
+               fragment(
+                 "timezone('UTC', timezone(?, date_trunc('day', timezone(?, timezone('UTC', ?)))))",
+                 ^time_zone,
+                 ^time_zone,
+                 ^sql_value
+               )
+             ), acc}
 
-      value ->
-        {Ecto.Query.dynamic(
-           fragment(
-             "timezone('UTC', timezone(?, date_trunc('day', timezone(?, ?))))",
-             ^time_zone,
-             ^time_zone,
-             ^value
-           )
-         ), acc}
+          :timestamptz ->
+            {Ecto.Query.dynamic(
+               fragment(
+                 "timezone('UTC', timezone(?, date_trunc('day', timezone(?, ?))))",
+                 ^time_zone,
+                 ^time_zone,
+                 ^sql_value
+               )
+             ), acc}
+        end
     end
   end
 
@@ -4537,4 +4563,45 @@ defmodule AshSql.Expr do
   defp get_path_array_type?({type, _}) when is_tuple(type), do: get_path_array_type?(type)
 
   defp get_path_array_type?(_), do: false
+
+  defp start_of_day_sql_type(_value, %Date{}), do: :date
+  defp start_of_day_sql_type(_value, %DateTime{}), do: :timestamptz
+
+  defp start_of_day_sql_type(value, _sql_value) do
+    case Ash.Expr.determine_type(value) do
+      {:ok, {type, constraints}} when is_atom(type) and is_list(constraints) ->
+        start_of_day_storage_type(type, constraints)
+
+      {:ok, type} when is_atom(type) ->
+        start_of_day_storage_type(type, [])
+
+      _ ->
+        :timestamptz
+    end
+  end
+
+  defp start_of_day_storage_type(type, constraints) do
+    type = Ash.Type.get_type(type)
+
+    if Ash.Type.ash_type?(type) do
+      case Ash.Type.storage_type(type, constraints) do
+        :date ->
+          :date
+
+        storage_type
+        when storage_type in [
+               :utc_datetime,
+               :utc_datetime_usec,
+               :naive_datetime,
+               :naive_datetime_usec
+             ] ->
+          :timestamp
+
+        _ ->
+          :timestamptz
+      end
+    else
+      :timestamptz
+    end
+  end
 end
