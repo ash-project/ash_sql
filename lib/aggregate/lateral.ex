@@ -82,11 +82,13 @@ defmodule AshSql.Aggregate.Lateral do
           |> AshSql.Join.relationship_path_to_relationships(aggregate.relationship_path)
           |> Enum.map(& &1.name)
 
+        # Aggregates are joined together only when they are read in the same tenant.
         {expanded_path, aggregate.resource, aggregate.join_filters || %{},
-         aggregate.query.action.name, AshSql.Join.context_multitenancy(aggregate.query)}
+         aggregate.query.action.name, AshSql.Join.context_multitenancy(aggregate.query),
+         AshSql.Join.aggregate_to_tenant(query, aggregate.query)}
       end)
-      |> Enum.flat_map(fn {{_path, resource, _join_filters, _read_action, _multitenancy} = key,
-                           aggregates} ->
+      |> Enum.flat_map(fn {{_path, resource, _join_filters, _read_action, _multitenancy, _tenant} =
+                             key, aggregates} ->
         {can_group, cant_group} =
           Enum.split_with(aggregates, &can_group?(resource, &1, query))
 
@@ -101,7 +103,7 @@ defmodule AshSql.Aggregate.Lateral do
       end)
       |> Enum.reduce_while(
         {:ok, query, initial_dynamics},
-        fn {{path, resource, join_filters, read_action, _multitenancy}, aggregates},
+        fn {{path, resource, join_filters, read_action, _multitenancy, _tenant}, aggregates},
            {:ok, query, dynamics} ->
           related = Ash.Resource.Info.related(resource, path)
           read_action = Ash.Resource.Info.action(related, read_action)
@@ -1604,26 +1606,32 @@ defmodule AshSql.Aggregate.Lateral do
   end
 
   @doc false
-  # A join reads the relationship in the parent query's tenant.
-  def optimizable_first_aggregate?(
-        _resource,
-        %{query: %{context: %{private: %{multitenancy: multitenancy}}}},
-        _query
-      )
-      when multitenancy in [:bypass, :bypass_all] do
+  # A join reads the relationship in the parent query's tenant, so an aggregate that was given
+  # another tenant, or that bypasses multitenancy, is not joined.
+  def optimizable_first_aggregate?(resource, aggregate, query) do
+    !AshSql.Join.aggregate_in_other_tenant?(query, aggregate) &&
+      do_optimizable_first_aggregate?(resource, aggregate, query)
+  end
+
+  defp do_optimizable_first_aggregate?(
+         _resource,
+         %{query: %{context: %{private: %{multitenancy: multitenancy}}}},
+         _query
+       )
+       when multitenancy in [:bypass, :bypass_all] do
     false
   end
 
-  def optimizable_first_aggregate?(
-        resource,
-        %{
-          kind: :first,
-          relationship_path: relationship_path,
-          join_filters: join_filters,
-          field: %Ash.Query.Calculation{} = field
-        } = aggregate,
-        _
-      ) do
+  defp do_optimizable_first_aggregate?(
+         resource,
+         %{
+           kind: :first,
+           relationship_path: relationship_path,
+           join_filters: join_filters,
+           field: %Ash.Query.Calculation{} = field
+         } = aggregate,
+         _
+       ) do
     ref =
       %Ash.Query.Ref{
         attribute: field,
@@ -1642,29 +1650,29 @@ defmodule AshSql.Aggregate.Lateral do
     end
   end
 
-  def optimizable_first_aggregate?(
-        _resource,
-        %{
-          kind: :first,
-          field: %Ash.Query.Aggregate{}
-        },
-        _
-      ) do
+  defp do_optimizable_first_aggregate?(
+         _resource,
+         %{
+           kind: :first,
+           field: %Ash.Query.Aggregate{}
+         },
+         _
+       ) do
     false
   end
 
-  def optimizable_first_aggregate?(
-        resource,
-        %{
-          name: name,
-          kind: :first,
-          relationship_path: relationship_path,
-          join_filters: join_filters,
-          query: %{resource: related},
-          field: field
-        } = aggregate,
-        query
-      ) do
+  defp do_optimizable_first_aggregate?(
+         resource,
+         %{
+           name: name,
+           kind: :first,
+           relationship_path: relationship_path,
+           join_filters: join_filters,
+           query: %{resource: related},
+           field: field
+         } = aggregate,
+         query
+       ) do
     related
     |> Ash.Resource.Info.field(field)
     |> case do
@@ -1701,7 +1709,7 @@ defmodule AshSql.Aggregate.Lateral do
     end
   end
 
-  def optimizable_first_aggregate?(_, _, _), do: false
+  defp do_optimizable_first_aggregate?(_, _, _), do: false
 
   defp array_type?(resource, aggregate) do
     related = Ash.Resource.Info.related(resource, aggregate.relationship_path)

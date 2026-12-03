@@ -872,7 +872,21 @@ defmodule AshSql.Join do
   # Related queries take their multitenancy from the context of the query they're built
   # from, so an aggregate that bypasses multitenancy has to read its whole relationship
   # path from a query that bypasses it too.
+  #
+  # They take their tenant from it as well, so an aggregate that was given a tenant has to read
+  # everything from a query in that tenant: its relationship path, its field, and what its filter
+  # and sort refer to.
   def aggregate_multitenancy_query(query, aggregate_query) do
+    query =
+      if is_nil(aggregate_query.tenant) do
+        query
+      else
+        update_in(
+          query.__ash_bindings__.context,
+          &Ash.Helpers.deep_merge_maps(&1, %{private: %{tenant: aggregate_query.tenant}})
+        )
+      end
+
     if context_multitenancy(aggregate_query) in [:bypass, :bypass_all] do
       bypass = %{private: %{multitenancy: :bypass_all}}
 
@@ -885,6 +899,31 @@ defmodule AshSql.Join do
       query
     end
   end
+
+  @doc false
+  # The tenant an aggregate is read in, as its resource sees it: the aggregate's when it was
+  # given one, and the tenant of the query it is added to when it was not.
+  def aggregate_to_tenant(query, aggregate_query) do
+    case aggregate_query.tenant || query.__ash_bindings__.context[:private][:tenant] do
+      nil -> nil
+      tenant -> Ash.ToTenant.to_tenant(tenant, aggregate_query.resource)
+    end
+  end
+
+  @doc false
+  def aggregate_in_other_tenant?(query, %{query: %Ash.Query{tenant: tenant} = aggregate_query})
+      when not is_nil(tenant) do
+    case query.__ash_bindings__.context[:private][:tenant] do
+      nil ->
+        true
+
+      query_tenant ->
+        Ash.ToTenant.to_tenant(tenant, aggregate_query.resource) !=
+          Ash.ToTenant.to_tenant(query_tenant, aggregate_query.resource)
+    end
+  end
+
+  def aggregate_in_other_tenant?(_query, _aggregate), do: false
 
   @doc false
   def handle_attribute_multitenancy(query, tenant, read_action \\ nil) do
