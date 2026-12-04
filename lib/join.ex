@@ -1218,12 +1218,14 @@ defmodule AshSql.Join do
           {%Ash.Query.Calculation{} = calculation, direction}, {joined_query, distinct} ->
             resource = joined_query.__ash_bindings__.resource
 
-            expression =
-              Ash.Resource.Calculation.expression(
-                calculation.module,
-                calculation.opts,
-                calculation.context
-              )
+            {:ok, expression} =
+              calculation.module
+              |> Ash.Resource.Calculation.expression(calculation.opts, calculation.context)
+              |> Ash.Filter.hydrate_refs(%{
+                resource: resource,
+                parent_stack: joined_query.__ash_bindings__[:parent_resources] || [],
+                public?: false
+              })
 
             filter = %Ash.Filter{resource: resource, expression: expression}
             used_aggregates = Ash.Filter.used_aggregates(expression, [])
