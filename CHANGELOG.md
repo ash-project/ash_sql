@@ -11,6 +11,15 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.9.1](https://github.com/ash-project/ash_sql/compare/v0.9.0...v0.9.1) (2026-12-04)
+
+
+
+
+### Bug Fixes:
+
+* [security] read an aggregate that was given a tenant in that tenant ([CVE-2026-128360](https://cna.erlef.org/cves/CVE-2026-128360.html), [GHSA-3496-vm79-25q9](https://github.com/ash-project/ash_sql/security/advisories/GHSA-3496-vm79-25q9)) by Paul Schoenfelder
+
 ## [v0.9.0](https://github.com/ash-project/ash_sql/compare/v0.8.9...v0.9.0) (2026-12-03)
 
 
