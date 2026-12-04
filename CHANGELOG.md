@@ -11,6 +11,17 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.9.2](https://github.com/ash-project/ash_sql/compare/v0.9.1...v0.9.2) (2026-12-04)
+
+
+
+
+### Bug Fixes:
+
+* hydrate calculation sort refs when adding distinct for to-many joins by [@zachdaniel](https://github.com/zachdaniel)
+
+* translate start_of_day/2 for time zone expressions, timestamps and dates (#293) by agustin2606 [(#293)](https://github.com/ash-project/ash_sql/pull/293)
+
 ## [v0.9.1](https://github.com/ash-project/ash_sql/compare/v0.9.0...v0.9.1) (2026-12-04)
 
 
