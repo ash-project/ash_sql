@@ -67,6 +67,13 @@ defmodule AshSql.Distinct do
                 query,
                 &Ecto.Query.exclude(&2, &1)
               )
+              |> Map.update!(:__ash_bindings__, fn ash_bindings ->
+                Map.update!(
+                  ash_bindings,
+                  :bindings,
+                  &Map.filter(&1, fn {_binding, %{type: type}} -> type == :root end)
+                )
+              end)
 
             {calculations_require_rewrite, aggregates_require_rewrite, distinct_query} =
               AshSql.Query.rewrite_nested_selects(distinct_query)
