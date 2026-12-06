@@ -638,6 +638,26 @@ defmodule AshSql.AggregateTest do
     end
   end
 
+  describe "distinct wrapped in a join" do
+    test "a sort by an already loaded aggregate joins the aggregate in the outer query" do
+      {:ok, aggregate} = Ash.Query.Aggregate.new(Venue, :seat_count, :count, path: [:seats])
+
+      {:ok, query} =
+        Venue |> Ash.Query.for_read(:read, %{}, actor: %{id: 1}) |> Ash.Query.data_layer_query()
+
+      {:ok, query} = AshSql.Aggregate.add_aggregates(query, [aggregate], Venue, true, 0)
+
+      {:ok, query} =
+        query
+        |> Map.update!(:__ash_bindings__, &Map.put(&1, :sort, [{aggregate, :asc}]))
+        |> AshSql.Distinct.distinct([id: :asc], Venue)
+
+      assert [%{source: %Ecto.SubQuery{}}, %{as: outer_aggregate}] = query.joins
+      assert [%{expr: [asc: sort]}] = query.order_bys
+      assert expression_bindings(sort) == [outer_aggregate]
+    end
+  end
+
   defp seats_aggregate(name, kind, opts \\ []) do
     {:ok, aggregate} =
       Ash.Query.Aggregate.new(Venue, name, kind, [path: [:seats], tenant: "acme"] ++ opts)
