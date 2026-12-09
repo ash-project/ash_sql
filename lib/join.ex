@@ -1418,25 +1418,13 @@ defmodule AshSql.Join do
            {:ok, relationship_destination} <-
              related_subquery(relationship, query,
                sort?: sort?,
-               apply_filter?: apply_filter,
+               apply_filter: apply_filter,
                refs_at_path: path
              ) do
         relationship_through = set_join_prefix(relationship_through, query, relationship.through)
 
         relationship_destination =
           set_join_prefix(relationship_destination, query, relationship.destination)
-
-        {relationship_destination, dest_acc} =
-          maybe_apply_filter(
-            relationship_destination,
-            query,
-            query.__ash_bindings__,
-            apply_filter
-          )
-
-        query =
-          query
-          |> AshSql.Bindings.merge_expr_accumulator(dest_acc)
 
         binding_kinds =
           case kind do
@@ -1790,7 +1778,7 @@ defmodule AshSql.Join do
          {:ok, relationship_destination} <-
            related_subquery(relationship, query_with_bindings,
              sort?: sort?,
-             apply_filter?: apply_filter,
+             apply_filter: apply_filter,
              on_subquery: fn subquery ->
                case kind do
                  :inner ->
@@ -1820,18 +1808,6 @@ defmodule AshSql.Join do
              end,
              refs_at_path: path
            ) do
-      {relationship_destination, dest_acc} =
-        maybe_apply_filter(
-          relationship_destination,
-          query,
-          query.__ash_bindings__,
-          apply_filter
-        )
-
-      query =
-        query
-        |> AshSql.Bindings.merge_expr_accumulator(dest_acc)
-
       query =
         case kind do
           :inner ->
