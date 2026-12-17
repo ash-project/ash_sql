@@ -646,6 +646,10 @@ defmodule AshSql.Expr do
     {Ecto.Query.dynamic(fragment("((?::date + ?)::date)", ^date, ^duration)), acc}
   end
 
+  defp default_dynamic_expr(query, %GetPath{arguments: [nil, _]}, bindings, embedded?, acc, type) do
+    default_dynamic_expr(query, nil, bindings, embedded?, acc, type)
+  end
+
   defp default_dynamic_expr(
          query,
          %GetPath{

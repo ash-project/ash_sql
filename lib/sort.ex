@@ -195,6 +195,10 @@ defmodule AshSql.Sort do
             })
             |> Ash.Filter.move_to_relationship_path(relationship_path)
             |> case do
+              # A constant key cannot affect the order, and PostgreSQL rejects ORDER BY NULL.
+              {:ok, %Ash.Query.Function.GetPath{arguments: [nil, _]}} ->
+                {:cont, {:ok, query_expr, query}}
+
               {:ok, expr} ->
                 bindings = query.__ash_bindings__
 
