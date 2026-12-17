@@ -112,6 +112,41 @@ defmodule AshSql.QueryTest do
     end
   end
 
+  describe "get_path with a nil source" do
+    setup do
+      query =
+        from(post in "posts", as: ^0)
+        |> AshSql.Bindings.default_bindings(Post, SqlImplementation)
+
+      %{query: query, path: %Ash.Query.Function.GetPath{arguments: [nil, [:title]]}}
+    end
+
+    test "translates to SQL NULL", %{query: query, path: path} do
+      assert {nil, _} = AshSql.Expr.dynamic_expr(query, path, query.__ash_bindings__, true)
+
+      {expr, _} = AshSql.Expr.dynamic_expr(query, path, query.__ash_bindings__)
+      {null, _} = AshSql.Expr.dynamic_expr(query, nil, query.__ash_bindings__)
+
+      assert select(query, ^%{value: expr}).select.expr ==
+               select(query, ^%{value: null}).select.expr
+    end
+
+    test "omits the constant sort while preserving subsequent keys", %{query: query, path: path} do
+      {:ok, calc} =
+        Ash.Query.Calculation.new(
+          :title,
+          Ash.Resource.Calculation.Expression,
+          [expr: path],
+          nil,
+          []
+        )
+
+      assert {:ok, sorted} = AshSql.Sort.sort(query, [{calc, :asc}, {:id, :desc}], Post)
+      assert {:ok, expected} = AshSql.Sort.sort(query, [id: :desc], Post)
+      assert sorted.order_bys == expected.order_bys
+    end
+  end
+
   describe "explicit relationship bindings" do
     test "uses the specified binding while keeping ordinary path lookup unchanged" do
       bindings = %{
