@@ -3317,12 +3317,16 @@ defmodule AshSql.Expr do
         query
       end
 
+    # Refs to an enclosing query are resolved by binding name, to the closest query that has it.
+    # Starting past the enclosing query's bindings keeps nested `exists` from shadowing them.
+    start_bindings_at = query.__ash_bindings__.current + 1
+
     {:ok, subquery} =
       AshSql.Join.related_subquery(first_relationship, query,
         filter: filter,
         filter_subquery?: true,
         sort?: Map.get(first_relationship, :from_many?) || not is_nil(first_relationship.sort),
-        start_bindings_at: 1,
+        start_bindings_at: start_bindings_at,
         select_star?: !Map.get(first_relationship, :manual),
         in_group?: true,
         refs_at_path: full_at_path,
@@ -3358,7 +3362,7 @@ defmodule AshSql.Expr do
                   [
                     opts,
                     source_binding,
-                    1,
+                    start_bindings_at,
                     subquery
                   ]
                 )
