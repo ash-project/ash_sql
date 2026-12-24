@@ -3322,7 +3322,6 @@ defmodule AshSql.Expr do
         filter: filter,
         filter_subquery?: true,
         sort?: Map.get(first_relationship, :from_many?) || not is_nil(first_relationship.sort),
-        start_bindings_at: 1,
         select_star?: !Map.get(first_relationship, :manual),
         in_group?: true,
         refs_at_path: full_at_path,
@@ -3358,7 +3357,7 @@ defmodule AshSql.Expr do
                   [
                     opts,
                     source_binding,
-                    1,
+                    subquery.__ash_bindings__.root_binding,
                     subquery
                   ]
                 )

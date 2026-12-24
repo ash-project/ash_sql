@@ -625,6 +625,10 @@ defmodule AshSql.Join do
         root_query,
         opts \\ []
       ) do
+    # Refs to an enclosing query are resolved by binding name, to the closest query that has it.
+    # Starting past the enclosing query's bindings keeps the subquery from shadowing them.
+    opts = Keyword.put_new(opts, :start_bindings_at, root_query.__ash_bindings__.current + 1)
+
     on_parent_expr = Keyword.get(opts, :on_parent_expr, & &1)
     on_subquery = Keyword.get(opts, :on_subquery, & &1)
     filter = Keyword.get(opts, :filter, nil)
@@ -674,7 +678,7 @@ defmodule AshSql.Join do
             query
 
           true ->
-            from(row in subquery(query), as: ^(opts[:start_bindings_at] || 0))
+            from(row in subquery(query), as: ^opts[:start_bindings_at])
             |> AshSql.Bindings.default_bindings(
               relationship.destination,
               query.__ash_bindings__.sql_behaviour

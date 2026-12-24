@@ -5,7 +5,62 @@
 defmodule AshSql.JoinTest do
   use ExUnit.Case, async: true
 
+  require Ash.Query
+
   alias AshSql.Join
+
+  defmodule SqlImplementation do
+    use AshSql.Implementation
+    def table(_), do: "records"
+    def schema(_), do: "public"
+    def repo(_, _), do: nil
+    def parameterized_type(_, _), do: nil
+    def determine_types(_, values), do: {Enum.map(values, fn _ -> nil end), nil}
+    def manual_relationship_function, do: :ash_sql_test_join
+    def manual_relationship_subquery_function, do: :ash_sql_test_subquery
+  end
+
+  # Builds real SQL queries without requiring a database or a downstream data layer.
+  defmodule SqlDataLayer do
+    def can?(_, {:join, _}), do: true
+    def can?(_, {:filter_relationship, _}), do: true
+    def can?(_, {:filter_expr, _}), do: true
+    def can?(_, feature), do: feature in [:filter, :boolean_filter, :nested_expressions]
+
+    def resource_to_query(resource, domain),
+      do: AshSql.Query.resource_to_query(resource, SqlImplementation, domain)
+
+    def set_context(resource, query, context),
+      do: AshSql.Query.set_context(resource, query, SqlImplementation, context)
+
+    def filter(query, filter, resource), do: AshSql.Filter.filter(query, filter, resource)
+  end
+
+  defmodule Node do
+    use Ash.Resource, domain: AshSql.JoinTest.Domain, data_layer: SqlDataLayer
+
+    attributes do
+      integer_primary_key(:id)
+      attribute(:parent_id, :integer)
+    end
+
+    relationships do
+      belongs_to(:parent, __MODULE__, define_attribute?: false)
+      has_many(:children, __MODULE__, destination_attribute: :parent_id)
+
+      many_to_many :other_family_children, __MODULE__ do
+        through(__MODULE__)
+        join_relationship(:children)
+        source_attribute_on_join_resource(:parent_id)
+        destination_attribute_on_join_resource(:id)
+        filter(expr(parent(id) != parent.id))
+      end
+    end
+
+    actions do
+      defaults([:read])
+    end
+  end
 
   defmodule Tenanted do
     use Ash.Resource, domain: AshSql.JoinTest.Domain, data_layer: Ash.DataLayer.Ets
@@ -34,7 +89,40 @@ defmodule AshSql.JoinTest do
 
     resources do
       resource(Tenanted)
+      resource(Node)
     end
+  end
+
+  describe "related_subquery/3" do
+    test "nested exists don't reuse the bindings of the queries around them" do
+      # Without a predicate next to it, Ash folds a nested `exists` into the path of the outer one
+      {:ok, query} =
+        Node
+        |> Ash.Query.filter(exists(children, id > 1 and exists(children, id > 2)))
+        |> Ash.Query.data_layer_query()
+
+      bindings = nested_bindings(query)
+
+      assert length(bindings) == 3
+      assert bindings == Enum.uniq(bindings)
+    end
+
+    test "a many_to_many's join row doesn't reuse a binding of its destination's own joins" do
+      assert {:ok, _query} =
+               Node
+               |> Ash.Query.filter(other_family_children.id > 1)
+               |> Ash.Query.data_layer_query()
+    end
+  end
+
+  defp nested_bindings(query) do
+    nested =
+      for where <- query.wheres,
+          %Ecto.SubQuery{query: subquery} <- where.subqueries,
+          binding <- nested_bindings(subquery),
+          do: binding
+
+    Map.keys(query.aliases) ++ nested
   end
 
   describe "handle_attribute_multitenancy/3" do
