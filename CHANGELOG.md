@@ -11,6 +11,21 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.9.3](https://github.com/ash-project/ash_sql/compare/v0.9.2...v0.9.3) (2026-12-26)
+
+
+
+
+### Bug Fixes:
+
+* start a related subquery's bindings after the enclosing query's (#299) by [@etareduction](https://github.com/etareduction) [(#299)](https://github.com/ash-project/ash_sql/pull/299)
+
+* handle get_path with a nil source in expressions and sorts (#298) by sevenseacat [(#298)](https://github.com/ash-project/ash_sql/pull/298)
+
+* apply a many_to_many's join filter to its destination, not its source (#297) by jeroen11dijk [(#297)](https://github.com/ash-project/ash_sql/pull/297)
+
+* drop the subquery's join bindings from the outer query of a distinct wrapped in a join, so its sort joins the aggregates it needs instead of referencing missing bindings (#296) by Or1onEXE [(#296)](https://github.com/ash-project/ash_sql/pull/296)
+
 ## [v0.9.2](https://github.com/ash-project/ash_sql/compare/v0.9.1...v0.9.2) (2026-12-04)
 
 
