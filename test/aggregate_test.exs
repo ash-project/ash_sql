@@ -50,8 +50,9 @@ defmodule AshSql.AggregateTest do
   defmodule SqlDataLayer do
     require Ecto.Query
 
-    def can?(_, {:aggregate, kind}) when kind in [:count, :exists, :first, :unrelated],
-      do: true
+    def can?(_, {:aggregate, kind})
+        when kind in [:count, :exists, :first, :max, :min, :unrelated],
+        do: true
 
     def can?(_, {:join, _}), do: true
     def can?(_, {:filter_relationship, _}), do: true
@@ -118,6 +119,17 @@ defmodule AshSql.AggregateTest do
       attribute(:venue_id, :integer)
     end
 
+    relationships do
+      belongs_to(:venue, AshSql.AggregateTest.Venue,
+        define_attribute?: false,
+        attribute_type: :integer
+      )
+    end
+
+    calculations do
+      calculate(:next_id, :integer, expr(id + 1))
+    end
+
     actions do
       defaults([:read])
     end
@@ -132,6 +144,7 @@ defmodule AshSql.AggregateTest do
 
     relationships do
       has_many(:seats, Seat, destination_attribute: :venue_id)
+      has_many(:first_seats, Seat, destination_attribute: :venue_id, limit: 2)
     end
 
     actions do
@@ -657,6 +670,89 @@ defmodule AshSql.AggregateTest do
       assert expression_bindings(sort) == [outer_aggregate]
     end
   end
+
+  describe "min and max aggregates over a relationship" do
+    for kind <- [:min, :max] do
+      test "#{kind} is read without a `GROUP BY`" do
+        query = add_venue_aggregates([seats_aggregate(:seat, unquote(kind), field: :id)])
+
+        assert group_by_count(aggregate_join(query, :seat)) == 0
+        assert filtered_join?(aggregate_join(query, :seat).source)
+      end
+    end
+
+    test "each is joined separately from the other aggregates, which stay grouped" do
+      query =
+        add_venue_aggregates([
+          seats_aggregate(:last, :max, field: :id),
+          seats_aggregate(:last_other, :max, field: :id, query: [filter: [org: "other"]]),
+          seats_aggregate(:count, :count),
+          seats_aggregate(:other_count, :count, query: [filter: [org: "other"]])
+        ])
+
+      assert length(query.joins) == 3
+      assert group_by_count(aggregate_join(query, :last)) == 0
+      assert group_by_count(aggregate_join(query, :last_other)) == 0
+
+      refute "other" in bound_values(aggregate_join(query, :last))
+      assert "other" in bound_values(aggregate_join(query, :last_other))
+
+      assert aggregate_join(query, :count) == aggregate_join(query, :other_count)
+      assert group_by_count(aggregate_join(query, :count)) == 1
+    end
+
+    test "stays grouped when an index cannot answer it" do
+      for opts <- [[field: :next_id], [field: :id, query: [filter: [venue: [id: 1]]]]] do
+        query = add_venue_aggregates([seats_aggregate(:last, :max, opts)])
+
+        assert group_by_count(aggregate_join(query, :last)) == 1
+      end
+    end
+
+    test "stays grouped over a to-one relationship" do
+      {:ok, aggregate} =
+        Ash.Query.Aggregate.new(Ticket, :last, :max, path: [:assignee], field: :id)
+
+      {:ok, query} =
+        AshSql.Aggregate.add_aggregates(select_none(Ticket), [aggregate], Ticket, true, 0)
+
+      assert group_by_count(aggregate_join(query, :last)) == 1
+    end
+
+    test "a relationship with a limit keeps folding its limited rows" do
+      aggregates =
+        for {name, kind} <- [first: :min, last: :max] do
+          {:ok, aggregate} =
+            Ash.Query.Aggregate.new(Venue, name, kind,
+              path: [:first_seats],
+              field: :id,
+              tenant: "acme"
+            )
+
+          aggregate
+        end
+
+      query = add_venue_aggregates(aggregates)
+
+      assert [join] = query.joins
+      assert group_by_count(join) == 1
+    end
+  end
+
+  defp add_venue_aggregates(aggregates) do
+    {:ok, query} =
+      AshSql.Aggregate.add_aggregates(select_none(Venue), aggregates, Venue, true, 0)
+
+    query
+  end
+
+  defp group_by_count(%Ecto.Query.JoinExpr{source: source}), do: group_by_count(source)
+  defp group_by_count(%Ecto.SubQuery{query: query}), do: group_by_count(query)
+
+  defp group_by_count(%Ecto.Query{} = query),
+    do: length(query.group_bys) + group_by_count(query.from.source)
+
+  defp group_by_count(_), do: 0
 
   defp seats_aggregate(name, kind, opts \\ []) do
     {:ok, aggregate} =

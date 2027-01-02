@@ -503,6 +503,20 @@ defmodule AshSql.Aggregate.Lateral do
                 base_binding
               )
 
+            is_single? && relationship_path == [] &&
+                ungrouped_min_max_aggregate?(resource, hd(aggregates)) ->
+              # The correlation already restricts the rows to one parent, so a
+              # `GROUP BY` is redundant, and it stops Postgres from answering
+              # `min`/`max` with a single index row. Like the `LIMIT 1` above, this
+              # needs an index on both the relationship's key and the field.
+              from(row in subquery,
+                where:
+                  field(parent_as(^source_binding), ^first_relationship.source_attribute) ==
+                    field(as(^base_binding), ^first_relationship.destination_attribute)
+              )
+              |> Ecto.Query.exclude(:select)
+              |> Ecto.Query.select(%{})
+
             true ->
               subquery
               |> Ecto.Query.exclude(:select)
@@ -634,6 +648,36 @@ defmodule AshSql.Aggregate.Lateral do
       )
     end)
   end
+
+  @doc false
+  # Limited to aggregates that Postgres can answer from an index, as the others lose the
+  # shared subquery for nothing.
+  def ungrouped_min_max_aggregate?(
+        resource,
+        %{kind: kind, relationship_path: [name], field: field, join_filters: join_filters} =
+          aggregate
+      )
+      when kind in [:min, :max] and is_atom(field) and not is_nil(field) do
+    case Ash.Resource.Info.relationship(resource, name) do
+      nil ->
+        false
+
+      relationship ->
+        relationship.cardinality == :many &&
+          relationship.type != :many_to_many &&
+          is_nil(Map.get(relationship, :manual)) &&
+          !Map.get(relationship, :no_attributes?) &&
+          !limited_relationship?(relationship) &&
+          join_filters in [nil, %{}, []] &&
+          Enum.all?(Ash.Filter.relationship_paths(aggregate.query.filter), &(&1 == [])) &&
+          match?(
+            %Ash.Resource.Attribute{},
+            Ash.Resource.Info.attribute(relationship.destination, field)
+          )
+    end
+  end
+
+  def ungrouped_min_max_aggregate?(_resource, _aggregate), do: false
 
   @doc false
   def limit_one_first_aggregate?(
@@ -1557,6 +1601,7 @@ defmodule AshSql.Aggregate.Lateral do
       !references_to_many_relationships?(aggregate) &&
       !optimizable_first_aggregate?(resource, aggregate, query) &&
       !limit_one_first_aggregate?(resource, aggregate) &&
+      !ungrouped_min_max_aggregate?(resource, aggregate) &&
       !Ash.Filter.has_parent_expr?(aggregate.query.filter)
   end
 
